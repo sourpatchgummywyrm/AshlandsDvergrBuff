@@ -66,6 +66,8 @@ namespace AshlandsDvergrMod
         internal static ConfigEntry<float> DeepNorthAmbientSpawnChance;
         internal static ConfigEntry<int> DeepNorthAmbientGroupMin;
         internal static ConfigEntry<int> DeepNorthAmbientGroupMax;
+        internal static ConfigEntry<float> DeepNorthAmbientSpawnRadiusMin;
+        internal static ConfigEntry<float> DeepNorthAmbientSpawnRadiusMax;
 
         internal static readonly string[] VarietyDvergrPrefabNames =
         {
@@ -440,6 +442,22 @@ namespace AshlandsDvergrMod
                     "Default: 3.\n" +
                     "Range: 1 to 10",
                     new AcceptableValueRange<int>(1, 10),
+                    new ConfigurationManagerAttributes { Order = --order }));
+
+            DeepNorthAmbientSpawnRadiusMin = Config.Bind("5. Deep North", "DeepNorthAmbientSpawnRadiusMin", 40f,
+                new ConfigDescription(
+                    "Minimum distance in meters from players to spawn ambient Deep North Dvergr patrols.\n" +
+                    "Default: 40 meters.\n" +
+                    "Range: 10.0 to 100.0",
+                    new AcceptableValueRange<float>(10f, 100f),
+                    new ConfigurationManagerAttributes { Order = --order }));
+
+            DeepNorthAmbientSpawnRadiusMax = Config.Bind("5. Deep North", "DeepNorthAmbientSpawnRadiusMax", 80f,
+                new ConfigDescription(
+                    "Maximum distance in meters from players to spawn ambient Deep North Dvergr patrols.\n" +
+                    "Default: 80 meters.\n" +
+                    "Range: 40.0 to 200.0",
+                    new AcceptableValueRange<float>(40f, 200f),
                     new ConfigurationManagerAttributes { Order = --order }));
 
             // Text-file support: Save immediately so the .cfg file exists on disk with full comments
@@ -2311,8 +2329,8 @@ namespace AshlandsDvergrMod
             {
                 return;
             }
-            float minRad = Mathf.Max(10f, AmbientSpawnRadiusMin.Value);
-            float maxRad = Mathf.Max(minRad + 5f, AmbientSpawnRadiusMax.Value);
+            float minRad = Mathf.Max(10f, DeepNorthAmbientSpawnRadiusMin.Value);
+            float maxRad = Mathf.Max(minRad + 5f, DeepNorthAmbientSpawnRadiusMax.Value);
             int grpMin = Mathf.Clamp(DeepNorthAmbientGroupMin.Value, 1, 10);
             int grpMax = Mathf.Clamp(Mathf.Max(grpMin, DeepNorthAmbientGroupMax.Value), 1, 10);
 

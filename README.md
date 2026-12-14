@@ -91,6 +91,8 @@ DeepNorthAmbientSpawnInterval = 220
 DeepNorthAmbientSpawnChance = 35
 DeepNorthAmbientGroupMin = 1
 DeepNorthAmbientGroupMax = 3
+DeepNorthAmbientSpawnRadiusMin = 40
+DeepNorthAmbientSpawnRadiusMax = 80
 ```
 
 ## Install
