@@ -1,5 +1,15 @@
 # Changelog
 
+## [4.0.0] - 2026-12-14
+### Added
+- Optional sparse ambient Dvergr patrols in Deep North (`1-3` members at `45%` / `45%` / `10%`, max `3`, `220s` interval, `35%` chance by default). Each patrol mixes rangers and mages with distinct star ranks within the group.
+- Deep North 50/50 split between Nord Crossbow rangers and Protection / Northern Vengeance / Thunderblood mages (no healing).
+
+### Changed
+- Tuned Deep North Dvergr defaults (`DeepNorthHealthMultiplier = 0.50`, `DeepNorthDamageMultiplier = 0.65`) for parity against a group of 3 Hexen.
+- Set 2-star Dvergr full-HP damage to exact Quality 2 weapon base, scaling up to `+50%` at low HP via Bloodstone. Restored `+25%` damage scaling from 0-star to 1-star.
+- Restricted passive Dvergr regeneration to out-of-combat only.
+
 ## [2.0.0] - 2026-11-06
 ### Added
 - 2★ Dvergrs equip equivalent Ashlands Blood Weapons or fully upgraded staves: Wound Ripper (`CrossbowRipperBlood`), Staff of Fracturing (`StaffClusterbomb`), Dundr (`StaffLightning`), and Staff of Frost (`StaffIceShards`).
