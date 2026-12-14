@@ -60,6 +60,12 @@ namespace AshlandsDvergrMod
         internal static ConfigEntry<float> DeepNorthHealthMultiplier;
         internal static ConfigEntry<float> DeepNorthDamageMultiplier;
         internal static ConfigEntry<float> DeepNorthMageSpawnChance;
+        internal static ConfigEntry<bool> EnableAmbientDeepNorthSpawns;
+        internal static ConfigEntry<int> DeepNorthAmbientMaxSpawned;
+        internal static ConfigEntry<float> DeepNorthAmbientSpawnInterval;
+        internal static ConfigEntry<float> DeepNorthAmbientSpawnChance;
+        internal static ConfigEntry<int> DeepNorthAmbientGroupMin;
+        internal static ConfigEntry<int> DeepNorthAmbientGroupMax;
 
         internal static readonly string[] VarietyDvergrPrefabNames =
         {
@@ -83,6 +89,21 @@ namespace AshlandsDvergrMod
         private static readonly List<string> DeepNorthDeck = new List<string>(10);
         private static int DeepNorthDeckIndex;
         private static float LastDeepNorthMageChance = -1f;
+
+        private const string DeepNorthAmbientSpawnerName = "DeepNorth_Dvergr_Ambient";
+        private static readonly List<SpawnSystem.SpawnData> DeepNorthAmbientSpawners = new List<SpawnSystem.SpawnData>();
+        private static int _dnPatrolGroupFrame = -1;
+        private static int _dnPatrolGroupSysId = -1;
+        private static SpawnSystem.SpawnData _dnPatrolGroupSpawner;
+        private static Vector3 _dnPatrolGroupOrigin;
+        private static bool _dnPatrolGroupSkipped;
+        private static int _dnPatrolGroupLimit;
+        private static int _dnPatrolGroupMemberIndex;
+        private static bool _dnPatrolGroupStartWithMage;
+        private static readonly List<int> _dnPatrolRangerLevels = new List<int>(4);
+        private static readonly List<int> _dnPatrolMageLevels = new List<int>(4);
+        private static int _dnPatrolRangerLevelIdx;
+        private static int _dnPatrolMageLevelIdx;
 
         internal static bool InsideSpawnerSpawn;
         internal static bool InsideDeepNorthSpawn;
@@ -265,8 +286,8 @@ namespace AshlandsDvergrMod
 
             PassiveHealPercentPerTick = Config.Bind("3. Combat Stats", "PassiveHealPercentPerTick", 1.0f,
                 new ConfigDescription(
-                    "Percentage of max health regenerated per heal tick by Ashlands Dvergrs (0 = disabled).\n" +
-                    "Default: 1.0% every 5 seconds (~8 HP/tick at 0-star, ~15 HP/tick at 2-star).\n" +
+                    "Percentage of max health regenerated per heal tick by Dvergrs out of combat (0 = disabled).\n" +
+                    "Default: 1.0% every 5 seconds.\n" +
                     "Range: 0.0 to 10.0",
                     new AcceptableValueRange<float>(0.0f, 10.0f),
                     new ConfigurationManagerAttributes { Order = --order }));
@@ -350,19 +371,19 @@ namespace AshlandsDvergrMod
                     null,
                     new ConfigurationManagerAttributes { Order = --order }));
 
-            DeepNorthHealthMultiplier = Config.Bind("5. Deep North", "DeepNorthHealthMultiplier", 1.15f,
+            DeepNorthHealthMultiplier = Config.Bind("5. Deep North", "DeepNorthHealthMultiplier", 0.50f,
                 new ConfigDescription(
-                    "Base health multiplier for Deep North Dvergrs (default: 1.15 = +15% base HP: 1500 -> 1725 for Nord Crossbowman, 1100 -> 1265 for Deep North Mage).\n" +
-                    "Range: 0.5 to 3.0",
-                    new AcceptableValueRange<float>(0.5f, 3.0f),
+                    "Base health multiplier for Deep North Dvergrs (default: 0.50 = 750 base HP for Nord Crossbowman, 550 base HP for Deep North Mage; tuned for parity with a group of 3 Hexen).\n" +
+                    "Range: 0.25 to 3.0",
+                    new AcceptableValueRange<float>(0.25f, 3.0f),
                     new ConfigurationManagerAttributes { Order = --order }));
 
-            DeepNorthDamageMultiplier = Config.Bind("5. Deep North", "DeepNorthDamageMultiplier", 1.10f,
+            DeepNorthDamageMultiplier = Config.Bind("5. Deep North", "DeepNorthDamageMultiplier", 0.65f,
                 new ConfigDescription(
-                    "Outgoing damage multiplier for Deep North Dvergrs.\n" +
-                    "Default: 1.10 (+10% damage).\n" +
-                    "Range: 0.5 to 3.0",
-                    new AcceptableValueRange<float>(0.5f, 3.0f),
+                    "Outgoing damage multiplier for Deep North Dvergrs (0-1★).\n" +
+                    "Default: 0.65 (tuned for parity with a group of 3 Hexen).\n" +
+                    "Range: 0.25 to 3.0",
+                    new AcceptableValueRange<float>(0.25f, 3.0f),
                     new ConfigurationManagerAttributes { Order = --order }));
 
             DeepNorthMageSpawnChance = Config.Bind("5. Deep North", "DeepNorthMageSpawnChance", 50f,
@@ -371,6 +392,54 @@ namespace AshlandsDvergrMod
                     "Default: 50% (50/50 split).\n" +
                     "Range: 0.0 to 100.0",
                     new AcceptableValueRange<float>(0.0f, 100.0f),
+                    new ConfigurationManagerAttributes { Order = --order }));
+
+            EnableAmbientDeepNorthSpawns = Config.Bind("5. Deep North", "EnableAmbientDeepNorthSpawns", true,
+                new ConfigDescription(
+                    "Spawn sparse ambient Dvergr patrols across the Deep North biome.\n" +
+                    "Each patrol group alternates rangers and mages with distinct star ranks within the group.\n" +
+                    "Default: true",
+                    null,
+                    new ConfigurationManagerAttributes { Order = --order }));
+
+            DeepNorthAmbientMaxSpawned = Config.Bind("5. Deep North", "DeepNorthAmbientMaxSpawned", 3,
+                new ConfigDescription(
+                    "Maximum active ambient Deep North Dvergr rangers allowed per sector (sparser than Ashlands).\n" +
+                    "Default: 3.\n" +
+                    "Range: 1 to 20",
+                    new AcceptableValueRange<int>(1, 20),
+                    new ConfigurationManagerAttributes { Order = --order }));
+
+            DeepNorthAmbientSpawnInterval = Config.Bind("5. Deep North", "DeepNorthAmbientSpawnInterval", 220f,
+                new ConfigDescription(
+                    "Seconds between ambient Deep North patrol spawn checks.\n" +
+                    "Default: 220 seconds.\n" +
+                    "Range: 10.0 to 900.0",
+                    new AcceptableValueRange<float>(10f, 900f),
+                    new ConfigurationManagerAttributes { Order = --order }));
+
+            DeepNorthAmbientSpawnChance = Config.Bind("5. Deep North", "DeepNorthAmbientSpawnChance", 35f,
+                new ConfigDescription(
+                    "Percentage chance (0-100) to spawn a Deep North patrol each interval check.\n" +
+                    "Default: 35%.\n" +
+                    "Range: 1.0 to 100.0",
+                    new AcceptableValueRange<float>(1f, 100f),
+                    new ConfigurationManagerAttributes { Order = --order }));
+
+            DeepNorthAmbientGroupMin = Config.Bind("5. Deep North", "DeepNorthAmbientGroupMin", 1,
+                new ConfigDescription(
+                    "Minimum group size for ambient Deep North Dvergr patrols.\n" +
+                    "Default: 1.\n" +
+                    "Range: 1 to 10",
+                    new AcceptableValueRange<int>(1, 10),
+                    new ConfigurationManagerAttributes { Order = --order }));
+
+            DeepNorthAmbientGroupMax = Config.Bind("5. Deep North", "DeepNorthAmbientGroupMax", 3,
+                new ConfigDescription(
+                    "Maximum group size for ambient Deep North Dvergr patrols.\n" +
+                    "Default: 3.\n" +
+                    "Range: 1 to 10",
+                    new AcceptableValueRange<int>(1, 10),
                     new ConfigurationManagerAttributes { Order = --order }));
 
             // Text-file support: Save immediately so the .cfg file exists on disk with full comments
@@ -391,6 +460,10 @@ namespace AshlandsDvergrMod
             else if (Environment.GetEnvironmentVariable("LIVE_WORLD_TEST") == "1")
             {
                 StartCoroutine(LiveDeepNorthWorldTestCoroutine());
+            }
+            else if (Environment.GetEnvironmentVariable("HEXEN_COMBAT_TEST") == "1")
+            {
+                StartCoroutine(LiveDeepNorthHexenCombatTestCoroutine());
             }
 
             new Harmony(PluginGuid).PatchAll(typeof(AshlandsDvergrPlugin));
@@ -747,6 +820,7 @@ namespace AshlandsDvergrMod
                 $"Mage (650 base): HP={mageBase:F0} / {mageBase * 1.25f:F0} / {mageBase * 1.50f:F0} (0/1/2★), Dmg={MageDamageMultiplier.Value:F2}x / {MageDamageMultiplier.Value * 1.25f:F2}x / Q2-Base (0/1/2★), Enabled=[{magesLabel}]\n" +
                 $"Deep North Ranger (Enabled={EnableDeepNorthBuff.Value}): HP={dnRangerBase:F0} / {dnRangerBase * 1.25f:F0} / {dnRangerBase * 1.50f:F0} (0/1/2★), Dmg={dnDmg0:F2}x / {dnDmg1:F2}x / Q2-Base{dn2StarSuffix}\n" +
                 $"Deep North Mage (no heal): HP={dnMageBase:F0} / {dnMageBase * 1.25f:F0} / {dnMageBase * 1.50f:F0} (0/1/2★), Dmg={dnDmg0:F2}x / {dnDmg1:F2}x / Q2-Base, 0★=Prot, 1★=Prot+Vengeance, 2★=ThunderbloodOnly, Split={DeepNorthMageSpawnChance.Value:F0}%\n" +
+                $"Deep North Patrols: Enabled={EnableAmbientDeepNorthSpawns.Value} ({DeepNorthAmbientGroupMin.Value}-{DeepNorthAmbientGroupMax.Value}, max {DeepNorthAmbientMaxSpawned.Value}, {DeepNorthAmbientSpawnInterval.Value:F0}s, {DeepNorthAmbientSpawnChance.Value:F0}%, diverse groups)\n" +
                 $"Spawning: Rate={SpawnRateMultiplier.Value:F2}x, Respawn={CampRespawnIntervalMinutes.Value:F1}m, MageChance={VarietyDvergrSpawnChance.Value:F0}%, Ambient={EnableAmbientAshlandsSpawns.Value} ({AmbientGroupMin.Value}-{AmbientGroupMax.Value}, max {AmbientMaxSpawned.Value})\n" +
                 $"Combat/Stars: Levels={MinLevel.Value}-{MaxLevel.Value} ({LevelUpChance.Value:F0}% up), Heal={PassiveHealPercentPerTick.Value:F1}%/{PassiveHealIntervalSeconds.Value:F1}s, NoUnprovokedLightningFF={PreventUnprovokedLightningFriendlyFire.Value}\n" +
                 $"Visuals: Scale1★={VisualScale1Star.Value:F2}x, Scale2★={VisualScale2Star.Value:F2}x, CoolVisuals={EnableCoolVisuals.Value}, 2★BossFX={Enable2StarBossEffects.Value}, Aura={AuraLightIntensity.Value:F2}\n" +
@@ -951,6 +1025,16 @@ namespace AshlandsDvergrMod
                 {
                     enhancer.ApplyCoolVisuals();
                 }
+            }
+
+            for (int i = DeepNorthAmbientSpawners.Count - 1; i >= 0; i--)
+            {
+                if (DeepNorthAmbientSpawners[i] == null)
+                {
+                    DeepNorthAmbientSpawners.RemoveAt(i);
+                    continue;
+                }
+                SyncDeepNorthAmbientSpawner(DeepNorthAmbientSpawners[i]);
             }
         }
 
@@ -2175,10 +2259,262 @@ namespace AshlandsDvergrMod
                             };
                             list.m_spawners.Add(varSpawn);
                         }
-                        Log.LogInfo($"Added Ashlands variety Dvergr ambient spawns ({string.Join(", ", VarietyDvergrPrefabNames)}) with {varietyChance}% variety ratio.");
+                    Log.LogInfo($"Added Ashlands variety Dvergr ambient spawns ({string.Join(", ", VarietyDvergrPrefabNames)}) with {varietyChance}% variety ratio.");
                     }
                 }
+
+                // Deep North ambient patrols (sparser than Ashlands; each group alternates rangers/mages with distinct star ranks)
+                GameObject dvergrDeepNorthPrefab = ResolvePrefabByNameOrAssetId("DvergerDeepNorth");
+                bool foundDeepNorthAmbient = false;
+                foreach (SpawnSystem.SpawnData sd in list.m_spawners)
+                {
+                    if (sd != null && string.Equals(sd.m_name, DeepNorthAmbientSpawnerName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        foundDeepNorthAmbient = true;
+                        SyncDeepNorthAmbientSpawner(sd);
+                        break;
+                    }
+                }
+                if (!foundDeepNorthAmbient && dvergrDeepNorthPrefab != null && list.m_spawners.Count > 0)
+                {
+                    SpawnSystem.SpawnData dnAmbient = new SpawnSystem.SpawnData
+                    {
+                        m_name = DeepNorthAmbientSpawnerName,
+                        m_prefab = dvergrDeepNorthPrefab,
+                        m_biome = Heightmap.Biome.DeepNorth,
+                        m_biomeArea = Heightmap.BiomeArea.Everything,
+                        m_spawnDistance = 30f,
+                        m_groupRadius = 6f,
+                        m_spawnAtDay = true,
+                        m_spawnAtNight = true,
+                        m_minAltitude = 1f,
+                        m_maxAltitude = 1000f,
+                        m_minTilt = 0f,
+                        m_maxTilt = 35f,
+                        m_inForest = true,
+                        m_outsideForest = true,
+                        m_inLava = false,
+                        m_outsideLava = true,
+                        m_groundOffset = 0.5f
+                    };
+                    SyncDeepNorthAmbientSpawner(dnAmbient);
+                    list.m_spawners.Add(dnAmbient);
+                    DeepNorthAmbientSpawners.Add(dnAmbient);
+                    Log.LogInfo($"Added Deep North ambient Dvergr patrol SpawnData (enabled={dnAmbient.m_enabled}, max={dnAmbient.m_maxSpawned}, interval={dnAmbient.m_spawnInterval}s, chance={dnAmbient.m_spawnChance}%, group={dnAmbient.m_groupSizeMin}-{dnAmbient.m_groupSizeMax}).");
+                }
             }
+        }
+
+        private static void SyncDeepNorthAmbientSpawner(SpawnSystem.SpawnData sd)
+        {
+            if (sd == null)
+            {
+                return;
+            }
+            float minRad = Mathf.Max(10f, AmbientSpawnRadiusMin.Value);
+            float maxRad = Mathf.Max(minRad + 5f, AmbientSpawnRadiusMax.Value);
+            int grpMin = Mathf.Clamp(DeepNorthAmbientGroupMin.Value, 1, 10);
+            int grpMax = Mathf.Clamp(Mathf.Max(grpMin, DeepNorthAmbientGroupMax.Value), 1, 10);
+
+            sd.m_enabled = EnableDeepNorthBuff.Value && EnableAmbientDeepNorthSpawns.Value;
+            sd.m_maxSpawned = Mathf.Max(1, DeepNorthAmbientMaxSpawned.Value);
+            sd.m_spawnInterval = Mathf.Max(10f, DeepNorthAmbientSpawnInterval.Value);
+            sd.m_spawnChance = Mathf.Clamp(DeepNorthAmbientSpawnChance.Value, 0f, 100f);
+            sd.m_spawnRadiusMin = minRad;
+            sd.m_spawnRadiusMax = maxRad;
+            sd.m_groupSizeMin = grpMin;
+            sd.m_groupSizeMax = grpMax;
+            sd.m_minLevel = Mathf.Max(1, MinLevel.Value);
+            sd.m_maxLevel = Mathf.Max(sd.m_minLevel, MaxLevel.Value);
+            sd.m_overrideLevelupChance = Mathf.Clamp(LevelUpChance.Value, 0f, 100f);
+        }
+
+        private static void RefillShuffledLevels(List<int> dest, int minLvl, int maxLvl)
+        {
+            dest.Clear();
+            for (int lvl = minLvl; lvl <= maxLvl; lvl++)
+            {
+                dest.Add(lvl);
+            }
+            for (int i = dest.Count - 1; i > 0; i--)
+            {
+                int j = VarietyRng.Next(i + 1);
+                int tmp = dest[i];
+                dest[i] = dest[j];
+                dest[j] = tmp;
+            }
+        }
+
+        internal static bool NextDeepNorthPatrolMember(SpawnSystem.SpawnData critter, int frameKey, int spawnSystemId, Vector3 spawnPoint, bool enforceAreaCap, out string prefabName, out int level)
+        {
+            int minLvl = Mathf.Clamp(MinLevel.Value, 1, 3);
+            int maxLvl = Mathf.Clamp(Mathf.Max(minLvl, MaxLevel.Value), 1, 3);
+
+            // Start a fresh diverse group per (frame, SpawnSystem, spawner) or when an adjacent zone spawns >20m away.
+            if (frameKey != _dnPatrolGroupFrame ||
+                spawnSystemId != _dnPatrolGroupSysId ||
+                !ReferenceEquals(critter, _dnPatrolGroupSpawner) ||
+                Vector3.Distance(spawnPoint, _dnPatrolGroupOrigin) > 20f)
+            {
+                _dnPatrolGroupFrame = frameKey;
+                _dnPatrolGroupSysId = spawnSystemId;
+                _dnPatrolGroupSpawner = critter;
+                _dnPatrolGroupOrigin = spawnPoint;
+                _dnPatrolGroupMemberIndex = 0;
+                _dnPatrolGroupSkipped = false;
+                int grpMin = Mathf.Clamp(DeepNorthAmbientGroupMin.Value, 1, 10);
+                int grpMax = Mathf.Clamp(Mathf.Max(grpMin, DeepNorthAmbientGroupMax.Value), 1, 10);
+                if (!enforceAreaCap || grpMin >= grpMax || grpMax < 3)
+                {
+                    _dnPatrolGroupLimit = grpMax;
+                }
+                else
+                {
+                    // Caps of (1: 17.5%, 2: 52.5%, 3: 30.0%) turn Valheim's uniform 1-3 roll into 45% / 45% / 10%.
+                    double roll = VarietyRng.NextDouble();
+                    if (roll < 0.30) _dnPatrolGroupLimit = grpMax;
+                    else if (roll < 0.825) _dnPatrolGroupLimit = grpMax - 1;
+                    else _dnPatrolGroupLimit = Mathf.Max(grpMin, grpMax - 2);
+                }
+
+                if (enforceAreaCap)
+                {
+                    // Valheim's GetNrOfInstances only counts critter.m_prefab (rangers), so enforce the true cap across both rangers and mages.
+                    int nearbyDn = 0;
+                    int cap = Mathf.Max(1, DeepNorthAmbientMaxSpawned.Value);
+                    foreach (Character ch in Character.GetAllCharacters())
+                    {
+                        if (ch == null || !IsDvergrPrefab(ch.gameObject) || !IsDeepNorthDvergr(ch)) continue;
+                        if (Vector3.Distance(ch.transform.position, spawnPoint) <= 96f)
+                        {
+                            nearbyDn++;
+                            if (nearbyDn >= cap)
+                            {
+                                _dnPatrolGroupSkipped = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                float mageChance = Mathf.Clamp(DeepNorthMageSpawnChance.Value, 0f, 100f);
+                _dnPatrolGroupStartWithMage = mageChance >= 100f ||
+                    (mageChance > 0f && string.Equals(RollDeepNorthPrefabForSpawn(), "DvergerMageSupport", StringComparison.OrdinalIgnoreCase));
+                RefillShuffledLevels(_dnPatrolRangerLevels, minLvl, maxLvl);
+                RefillShuffledLevels(_dnPatrolMageLevels, minLvl, maxLvl);
+                _dnPatrolRangerLevelIdx = 0;
+                _dnPatrolMageLevelIdx = 0;
+            }
+
+            if (_dnPatrolGroupSkipped || (enforceAreaCap && _dnPatrolGroupMemberIndex >= _dnPatrolGroupLimit))
+            {
+                prefabName = null;
+                level = 1;
+                return false;
+            }
+
+            float configuredMageChance = Mathf.Clamp(DeepNorthMageSpawnChance.Value, 0f, 100f);
+            bool pickMage;
+            if (configuredMageChance <= 0f)
+            {
+                pickMage = false;
+            }
+            else if (configuredMageChance >= 100f)
+            {
+                pickMage = true;
+            }
+            else
+            {
+                pickMage = (_dnPatrolGroupMemberIndex % 2 == 0) ? _dnPatrolGroupStartWithMage : !_dnPatrolGroupStartWithMage;
+            }
+            _dnPatrolGroupMemberIndex++;
+
+            if (pickMage)
+            {
+                if (_dnPatrolMageLevelIdx >= _dnPatrolMageLevels.Count)
+                {
+                    RefillShuffledLevels(_dnPatrolMageLevels, minLvl, maxLvl);
+                    _dnPatrolMageLevelIdx = 0;
+                }
+                prefabName = "DvergerMageSupport";
+                level = _dnPatrolMageLevels[_dnPatrolMageLevelIdx++];
+            }
+            else
+            {
+                if (_dnPatrolRangerLevelIdx >= _dnPatrolRangerLevels.Count)
+                {
+                    RefillShuffledLevels(_dnPatrolRangerLevels, minLvl, maxLvl);
+                    _dnPatrolRangerLevelIdx = 0;
+                }
+                prefabName = "DvergerDeepNorth";
+                level = _dnPatrolRangerLevels[_dnPatrolRangerLevelIdx++];
+            }
+            return true;
+        }
+
+        private struct DeepNorthPatrolSpawnState
+        {
+            public bool Active;
+            public GameObject OrigPrefab;
+            public int OrigMinLevel;
+            public int OrigMaxLevel;
+            public bool PrevInsideDeepNorth;
+            public int PrevPendingLevel;
+        }
+
+        [HarmonyPatch(typeof(SpawnSystem), "Spawn")]
+        [HarmonyPrefix]
+        private static bool SpawnSystem_Spawn_Prefix(SpawnSystem __instance, SpawnSystem.SpawnData critter, Vector3 spawnPoint, ref DeepNorthPatrolSpawnState __state)
+        {
+            __state = default;
+            if (critter == null || !string.Equals(critter.m_name, DeepNorthAmbientSpawnerName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            int sysId = __instance != null ? __instance.GetInstanceID() : 0;
+            if (!NextDeepNorthPatrolMember(critter, Time.frameCount, sysId, spawnPoint, true, out string prefabName, out int pickedLevel))
+            {
+                return false;
+            }
+            GameObject targetPrefab = ResolvePrefabByNameOrAssetId(prefabName);
+            if (targetPrefab == null)
+            {
+                return true;
+            }
+
+            __state.Active = true;
+            __state.OrigPrefab = critter.m_prefab;
+            __state.OrigMinLevel = critter.m_minLevel;
+            __state.OrigMaxLevel = critter.m_maxLevel;
+            __state.PrevInsideDeepNorth = InsideDeepNorthSpawn;
+            __state.PrevPendingLevel = PendingVarietySpawnLevel;
+
+            critter.m_prefab = targetPrefab;
+            critter.m_minLevel = pickedLevel;
+            critter.m_maxLevel = pickedLevel;
+            InsideDeepNorthSpawn = true;
+            PendingVarietySpawnLevel = pickedLevel;
+            return true;
+        }
+
+        [HarmonyPatch(typeof(SpawnSystem), "Spawn")]
+        [HarmonyPostfix]
+        private static void SpawnSystem_Spawn_Postfix(SpawnSystem.SpawnData critter, DeepNorthPatrolSpawnState __state)
+        {
+            if (!__state.Active || critter == null)
+            {
+                return;
+            }
+            if (_liveWorldTestActive)
+            {
+                _livePassivePatrolEvents.Add($"t={Time.time:F1}s:frame={Time.frameCount}:{critter.m_prefab?.name}:L{critter.m_minLevel}");
+            }
+            critter.m_prefab = __state.OrigPrefab;
+            critter.m_minLevel = __state.OrigMinLevel;
+            critter.m_maxLevel = __state.OrigMaxLevel;
+            InsideDeepNorthSpawn = __state.PrevInsideDeepNorth;
+            PendingVarietySpawnLevel = __state.PrevPendingLevel;
         }
 
         private static float CalculateBloodWeaponDamageMultiplier(Character ch)
@@ -2385,6 +2721,7 @@ namespace AshlandsDvergrMod
         private static bool _liveWorldTestActive;
         private static readonly List<string> _liveAoeEvents = new List<string>();
         private static readonly List<string> _liveProjEvents = new List<string>();
+        private static readonly List<string> _livePassivePatrolEvents = new List<string>();
 
         [HarmonyPatch(typeof(Projectile), nameof(Projectile.Setup))]
         [HarmonyPostfix]
@@ -2405,6 +2742,7 @@ namespace AshlandsDvergrMod
             _liveWorldTestActive = true;
             _liveAoeEvents.Clear();
             _liveProjEvents.Clear();
+            _livePassivePatrolEvents.Clear();
 
             float startupWait = 0f;
             FejdStartup fejd = null;
@@ -2471,49 +2809,166 @@ namespace AshlandsDvergrMod
             Player lp = Player.m_localPlayer;
             lp.SetGodMode(true);
             lp.SetGhostMode(true);
+
+            // Teleport to flat dry Deep North snowfield (avoiding cliffs/pits) and force clear daytime
+            Vector3 dnLand = lp.transform.position;
+            if (WorldGenerator.instance != null)
+            {
+                bool foundLand = false;
+                for (float z = 8200f; z <= 9800f && !foundLand; z += 150f)
+                {
+                    for (float x = -2400f; x <= 2400f && !foundLand; x += 150f)
+                    {
+                        if (WorldGenerator.instance.GetBiome(x, z) != Heightmap.Biome.DeepNorth) continue;
+                        float h0 = WorldGenerator.instance.GetHeight(x, z);
+                        if (h0 < 36f || h0 > 85f) continue;
+                        // Require flat terrain across +-16m so patrols never land on cliffs or pits
+                        bool flat = true;
+                        for (float dx = -16f; dx <= 16f && flat; dx += 8f)
+                        {
+                            for (float dz = -16f; dz <= 16f && flat; dz += 8f)
+                            {
+                                if (WorldGenerator.instance.GetBiome(x + dx, z + dz) != Heightmap.Biome.DeepNorth) { flat = false; break; }
+                                float hi = WorldGenerator.instance.GetHeight(x + dx, z + dz);
+                                if (hi < 35f || Mathf.Abs(hi - h0) > 2.5f) { flat = false; break; }
+                            }
+                        }
+                        if (flat)
+                        {
+                            dnLand = new Vector3(x, h0 + 1.0f, z);
+                            foundLand = true;
+                        }
+                    }
+                }
+                if (foundLand)
+                {
+                    lp.TeleportTo(dnLand, Quaternion.identity, false);
+                    float loadWait = 0f;
+                    while (loadWait < 15f && !ZoneSystem.instance.IsZoneLoaded(dnLand))
+                    {
+                        loadWait += 0.5f;
+                        yield return new WaitForSeconds(0.5f);
+                    }
+                    yield return new WaitForSeconds(2.0f);
+                }
+            }
+            if (EnvMan.instance != null)
+            {
+                EnvMan.instance.m_debugTimeOfDay = true;
+                EnvMan.instance.m_debugTime = 0.45f;
+                EnvMan.instance.m_debugEnv = "Clear";
+            }
+            yield return new WaitForSeconds(1.0f);
             Log.LogInfo($"[LiveWorldTest] In world at pos={lp.transform.position}, biome={WorldGenerator.instance?.GetBiome(lp.transform.position)}");
 
             Vector3 forward = lp.transform.forward;
             forward.y = 0f;
             if (forward.sqrMagnitude < 0.01f) forward = Vector3.forward;
             forward.Normalize();
-            Vector3 arenaCenter = lp.transform.position + forward * 8f;
-            if (ZoneSystem.instance.GetGroundHeight(arenaCenter, out float gh))
-            {
-                arenaCenter.y = gh + 0.5f;
-            }
 
-            // Spawn 2x 2-star Deep North Rangers + 2x Deep North Mages to verify 2-star Thunderblood Crossbow, star scaling, and Mage cast alternation!
-            int dnCrossbowCount = 0;
-            int dnMageCount = 0;
-            List<Character> spawnedDvergrs = new List<Character>();
-            string[] liveRoster = { "DvergerDeepNorth", "DvergerMageSupport", "DvergerDeepNorth", "DvergerMageSupport" };
-            int[] liveLevels = { 1, 1, 3, 3 };
-            for (int i = 0; i < liveRoster.Length; i++)
+            // Verify SpawnSystem registered DeepNorth_Dvergr_Ambient with default sparse settings
+            SpawnSystem liveSpawnSys = UnityEngine.Object.FindFirstObjectByType<SpawnSystem>();
+            SpawnSystem.SpawnData dnAmbientData = null;
+            if (liveSpawnSys != null && liveSpawnSys.m_spawnLists != null)
             {
-                string pick = liveRoster[i];
-                GameObject p = ZNetScene.instance.GetPrefab(pick) ?? ResolvePrefabByNameOrAssetId(pick);
-                if (p == null) continue;
-                Vector3 pos = arenaCenter + new Vector3((i - 1.5f) * 1.8f, 0f, 0f);
-                if (ZoneSystem.instance.GetGroundHeight(pos, out float h)) pos.y = h + 0.2f;
-                InsideDeepNorthSpawn = true;
-                VarietyReplacedInCurrentSpawn = true;
-                PendingVarietySpawnLevel = liveLevels[i];
-                GameObject inst = UnityEngine.Object.Instantiate(p, pos, Quaternion.LookRotation(-forward));
-                InsideDeepNorthSpawn = false;
-                VarietyReplacedInCurrentSpawn = false;
-                PendingVarietySpawnLevel = 0;
-                Character ch = inst.GetComponent<Character>();
-                if (ch != null)
+                foreach (var sl in liveSpawnSys.m_spawnLists)
                 {
-                    spawnedDvergrs.Add(ch);
-                    if (IsDvergrMage(ch)) dnMageCount++; else dnCrossbowCount++;
+                    if (sl?.m_spawners == null) continue;
+                    foreach (var sd in sl.m_spawners)
+                    {
+                        if (sd != null && string.Equals(sd.m_name, DeepNorthAmbientSpawnerName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            dnAmbientData = sd;
+                            break;
+                        }
+                    }
+                    if (dnAmbientData != null) break;
+                }
+            }
+            bool spawnerFound = dnAmbientData != null;
+            Log.LogInfo($"[LiveWorldTest PatrolSpawner] found={spawnerFound}, enabled={dnAmbientData?.m_enabled}, biome={dnAmbientData?.m_biome}, group={dnAmbientData?.m_groupSizeMin}-{dnAmbientData?.m_groupSizeMax}, max={dnAmbientData?.m_maxSpawned}, interval={dnAmbientData?.m_spawnInterval}s, chance={dnAmbientData?.m_spawnChance}%");
+
+            // Wait passively for SpawnSystem.UpdateSpawnList to fire DeepNorth_Dvergr_Ambient on its own timer!
+            HashSet<Character> preExisting = new HashSet<Character>(Character.GetAllCharacters());
+            float passiveStart = Time.time;
+            float maxPassiveWait = 260f;
+            int lastEventCount = 0;
+            float firstEventTime = -1f;
+            while (Time.time - passiveStart < maxPassiveWait)
+            {
+                yield return new WaitForSeconds(1.0f);
+                if (_livePassivePatrolEvents.Count > lastEventCount)
+                {
+                    if (firstEventTime < 0f) firstEventTime = Time.time - passiveStart;
+                    for (int ei = lastEventCount; ei < _livePassivePatrolEvents.Count; ei++)
+                    {
+                        Log.LogInfo($"[LivePassivePatrolEvent] {_livePassivePatrolEvents[ei]}");
+                    }
+                    lastEventCount = _livePassivePatrolEvents.Count;
+                    // Give 2 seconds for any remaining group members or AI init to settle
+                    yield return new WaitForSeconds(2.0f);
+                    break;
+                }
+                int elapsed = Mathf.RoundToInt(Time.time - passiveStart);
+                if (elapsed % 30 == 0)
+                {
+                    Log.LogInfo($"[LiveWorldTest] Waiting passively for DeepNorth_Dvergr_Ambient... ({elapsed}s / {maxPassiveWait:F0}s)");
                 }
             }
 
-            yield return new WaitForSeconds(1.5f);
+            int dnCrossbowCount = 0;
+            int dnMageCount = 0;
+            List<Character> spawnedDvergrs = new List<Character>();
+            foreach (Character ch in Character.GetAllCharacters())
+            {
+                if (ch == null || preExisting.Contains(ch) || !IsDvergrPrefab(ch.gameObject)) continue;
+                if (!IsDeepNorthDvergr(ch)) continue;
+                spawnedDvergrs.Add(ch);
+                if (IsDvergrMage(ch)) dnMageCount++; else dnCrossbowCount++;
+            }
+
+            // Group passively spawned Dvergrs into individual patrols (members within 20m) so each patrol is verified independently
+            List<List<Character>> patrolGroups = new List<List<Character>>();
+            foreach (Character ch in spawnedDvergrs)
+            {
+                bool added = false;
+                foreach (var grp in patrolGroups)
+                {
+                    if (Vector3.Distance(grp[0].transform.position, ch.transform.position) <= 20f)
+                    {
+                        grp.Add(ch);
+                        added = true;
+                        break;
+                    }
+                }
+                if (!added) patrolGroups.Add(new List<Character> { ch });
+            }
 
             bool allHaveNoHeal = true;
+            bool allGroupsDiverse = patrolGroups.Count > 0;
+            List<Character> focusGroup = patrolGroups.Count > 0 ? patrolGroups[0] : spawnedDvergrs;
+            foreach (var grp in patrolGroups)
+            {
+                if (grp.Count > focusGroup.Count) focusGroup = grp;
+                int gRangers = 0, gMages = 0;
+                HashSet<string> gPairs = new HashSet<string>();
+                foreach (Character dv in grp)
+                {
+                    if (IsDvergrMage(dv)) gMages++; else gRangers++;
+                    gPairs.Add($"{(IsDvergrMage(dv) ? "Mage" : "Ranger")}:L{dv.GetLevel()}");
+                }
+                bool gDiverse = grp.Count == 1 || (gRangers >= 1 && gMages >= 1 && gPairs.Count == grp.Count);
+                if (!gDiverse) allGroupsDiverse = false;
+                Log.LogInfo($"[LiveWorldTest PatrolGroup] size={grp.Count}, diverse={gDiverse}, members=[{string.Join(", ", gPairs)}]");
+            }
+
+            Vector3 arenaCenter = lp.transform.position + forward * 8f;
+            if (focusGroup.Count > 0)
+            {
+                arenaCenter = Vector3.zero;
+                foreach (Character dv in focusGroup) arenaCenter += dv.transform.position;
+                arenaCenter /= focusGroup.Count;
+            }
             foreach (Character dv in spawnedDvergrs)
             {
                 if (dv == null) continue;
@@ -2531,7 +2986,61 @@ namespace AshlandsDvergrMod
                 }
                 bool hasR = Array.Exists(dv.GetComponentsInChildren<Transform>(true), t => t.name == "AshlandsDvergr_BloodWeapon" && t.gameObject.activeInHierarchy);
                 bool hasL = Array.Exists(dv.GetComponentsInChildren<Transform>(true), t => t.name == "AshlandsDvergr_LeftWeapon" && t.gameObject.activeInHierarchy);
-                Log.LogInfo($"[LiveWorldTest Dvergr] name={dv.name}, isDN={IsDeepNorthDvergr(dv)}, hp={dv.GetHealth():F0}/{dv.GetMaxHealth():F0}, rWep={hasR}, lWep={hasL}, inv=[{string.Join(", ", invNames)}]");
+                Log.LogInfo($"[LiveWorldTest PatrolMember] name={dv.name}, level={dv.GetLevel()}, isDN={IsDeepNorthDvergr(dv)}, pos={dv.transform.position}, hp={dv.GetHealth():F0}/{dv.GetMaxHealth():F0}, rWep={hasR}, lWep={hasL}, inv=[{string.Join(", ", invNames)}]");
+            }
+            bool passiveFired = _livePassivePatrolEvents.Count > 0 && spawnedDvergrs.Count >= 1;
+            Log.LogInfo($"[LiveWorldVerifyDeepNorthPatrol] PASS={spawnerFound && passiveFired && allGroupsDiverse && allHaveNoHeal} | passiveWait={firstEventTime:F1}s | patrols={patrolGroups.Count} | totalDvergrs={spawnedDvergrs.Count} | allGroupsDiverse={allGroupsDiverse} | noHeal={allHaveNoHeal}");
+
+            // Capture framed live daylight screenshot focused directly on the largest passively spawned Deep North patrol
+            try
+            {
+                Camera mainCam = Camera.main;
+                if (mainCam != null && focusGroup.Count > 0)
+                {
+                    Vector3 prevPos = mainCam.transform.position;
+                    Quaternion prevRot = mainCam.transform.rotation;
+                    Vector3 camDir = (lp.transform.position - arenaCenter);
+                    camDir.y = 0f;
+                    if (camDir.sqrMagnitude < 0.01f) camDir = -forward;
+                    camDir.Normalize();
+                    // Face focus group toward camera for clear visual verification
+                    foreach (Character dv in focusGroup)
+                    {
+                        dv.transform.rotation = Quaternion.LookRotation(camDir);
+                    }
+                    float maxDist = 2.0f;
+                    foreach (Character dv in focusGroup)
+                    {
+                        float d = Vector3.Distance(arenaCenter, dv.transform.position);
+                        if (d > maxDist) maxDist = d;
+                    }
+                    Vector3 camPos = arenaCenter + camDir * (maxDist + 3.4f) + Vector3.up * 3.0f;
+                    if (ZoneSystem.instance.GetGroundHeight(camPos, out float camGh) && camPos.y < camGh + 2.0f)
+                    {
+                        camPos.y = camGh + 2.4f;
+                    }
+                    mainCam.transform.position = camPos;
+                    mainCam.transform.LookAt(arenaCenter + Vector3.up * 0.9f);
+                    int sw = 1280, sh = 720;
+                    RenderTexture prevRt = mainCam.targetTexture;
+                    RenderTexture rt = new RenderTexture(sw, sh, 24, RenderTextureFormat.ARGB32);
+                    mainCam.targetTexture = rt;
+                    mainCam.Render();
+                    RenderTexture.active = rt;
+                    Texture2D tex = new Texture2D(sw, sh, TextureFormat.RGB24, false);
+                    tex.ReadPixels(new Rect(0, 0, sw, sh), 0, 0);
+                    tex.Apply();
+                    RenderTexture.active = null;
+                    mainCam.targetTexture = prevRt;
+                    mainCam.transform.position = prevPos;
+                    mainCam.transform.rotation = prevRot;
+                    File.WriteAllBytes("/tmp/dvergr_deepnorth_patrol_live.png", ImageConversion.EncodeToPNG(tex));
+                    Log.LogInfo($"[LiveWorldTest] Captured live patrol screenshot (focusGroup={focusGroup.Count}) to /tmp/dvergr_deepnorth_patrol_live.png");
+                }
+            }
+            catch (Exception pex)
+            {
+                Log.LogWarning($"[LiveWorldTest] Patrol screenshot failed: {pex.Message}");
             }
 
             // Spawn 1 high-HP StoneGolem / Lox wave (refilled if needed) so combat lasts ~34s to observe Protection <-> Northern Vengeance alternation & delay!
@@ -2561,7 +3070,7 @@ namespace AshlandsDvergrMod
             List<string> castTimeline = new List<string>();
             float combatStart = Time.time;
 
-            for (int sec = 1; sec <= 34; sec++)
+            for (int sec = 1; sec <= 16; sec++)
             {
                 yield return new WaitForSeconds(1.0f);
                 while (lastLoggedAoeCount < _liveAoeEvents.Count)
@@ -2606,6 +3115,10 @@ namespace AshlandsDvergrMod
                         Camera cam = Camera.main;
                         if (cam != null)
                         {
+                            Vector3 prevPos = cam.transform.position;
+                            Quaternion prevRot = cam.transform.rotation;
+                            cam.transform.position = arenaCenter - forward * 7.5f + Vector3.up * 4.0f;
+                            cam.transform.LookAt(arenaCenter + forward * 2.0f + Vector3.up * 1.0f);
                             int sw = 1280, sh = 720;
                             RenderTexture prevRt = cam.targetTexture;
                             RenderTexture rt = new RenderTexture(sw, sh, 24, RenderTextureFormat.ARGB32);
@@ -2617,6 +3130,8 @@ namespace AshlandsDvergrMod
                             tex.Apply();
                             RenderTexture.active = null;
                             cam.targetTexture = prevRt;
+                            cam.transform.position = prevPos;
+                            cam.transform.rotation = prevRot;
                             File.WriteAllBytes("/tmp/dvergr_deepnorth_live.png", ImageConversion.EncodeToPNG(tex));
                             Log.LogInfo("[LiveWorldTest] Captured live combat screenshot to /tmp/dvergr_deepnorth_live.png");
                         }
@@ -2635,6 +3150,348 @@ namespace AshlandsDvergrMod
             bool livePass = dnCrossbowCount > 0 && dnMageCount > 0 && allHaveNoHeal && !sawHealCast && (sawShieldAoe || sawShieldBuff) && (sawFrostOrbsAoe || sawFrostOrbsBuff);
             Log.LogInfo($"[LiveWorldVerifyDeepNorth] PASS={livePass} | split=({dnCrossbowCount} NordCrossbow, {dnMageCount} Mage) | noHealInv={allHaveNoHeal} | noHealCast={!sawHealCast} | shieldAoe={sawShieldAoe} | shieldBuff={sawShieldBuff} | frostOrbsAoe={sawFrostOrbsAoe} | frostOrbsBuff={sawFrostOrbsBuff} | frostOrbProjFired={sawFrostOrbProj}");
 
+            yield return new WaitForSeconds(0.5f);
+            System.Diagnostics.Process.GetCurrentProcess().Kill();
+        }
+
+        private static IEnumerator LiveDeepNorthHexenCombatTestCoroutine()
+        {
+            _liveWorldTestActive = true;
+            _liveAoeEvents.Clear();
+            _liveProjEvents.Clear();
+
+            float startupWait = 0f;
+            FejdStartup fejd = null;
+            while ((fejd = UnityEngine.Object.FindFirstObjectByType<FejdStartup>()) == null && startupWait < 30f)
+            {
+                startupWait += 0.5f;
+                yield return new WaitForSeconds(0.5f);
+            }
+            yield return new WaitForSeconds(2.0f);
+
+            try
+            {
+                PlayerProfile prof = new PlayerProfile("__DNLiveChar", FileHelpers.FileSource.Local);
+                prof.SetName("DNLiveTest");
+                prof.Save();
+                Game.SetProfile("__DNLiveChar", FileHelpers.FileSource.Local);
+                World world = World.GetCreateWorld("__DNLiveWorld", FileHelpers.FileSource.Local);
+                ZNet.m_onlineBackend = OnlineBackendType.Steamworks;
+                ZNet.SetServer(true, false, false, world.m_name, "", world);
+                ZNet.ResetServerHost();
+                if (fejd != null) AccessTools.Method(typeof(FejdStartup), "LoadMainScene")?.Invoke(fejd, null);
+                else UnityEngine.SceneManagement.SceneManager.LoadScene("main");
+            }
+            catch (Exception ex)
+            {
+                Log.LogError($"[HexenTest] Failed to start world: {ex}");
+                System.Diagnostics.Process.GetCurrentProcess().Kill();
+                yield break;
+            }
+
+            float waitTimer = 0f;
+            while ((Player.m_localPlayer == null || ZNetScene.instance == null || ZoneSystem.instance == null) && waitTimer < 60f)
+            {
+                if (Valkyrie.m_instance != null)
+                {
+                    AccessTools.Method(typeof(Valkyrie), "DropPlayer")?.Invoke(Valkyrie.m_instance, new object[] { true });
+                }
+                waitTimer += 0.5f;
+                yield return new WaitForSeconds(0.5f);
+            }
+            if (Player.m_localPlayer == null)
+            {
+                Log.LogError("[HexenTest] Timed out waiting for Player.m_localPlayer!");
+                System.Diagnostics.Process.GetCurrentProcess().Kill();
+                yield break;
+            }
+            if (Valkyrie.m_instance != null)
+            {
+                AccessTools.Method(typeof(Valkyrie), "DropPlayer")?.Invoke(Valkyrie.m_instance, new object[] { true });
+            }
+            yield return new WaitForSeconds(2.0f);
+
+            Player lp = Player.m_localPlayer;
+            lp.SetGodMode(true);
+            lp.SetGhostMode(true);
+
+            // Teleport to flat dry Deep North snowfield
+            Vector3 dnLand = lp.transform.position;
+            if (WorldGenerator.instance != null)
+            {
+                bool foundLand = false;
+                for (float z = 8200f; z <= 9800f && !foundLand; z += 150f)
+                {
+                    for (float x = -2400f; x <= 2400f && !foundLand; x += 150f)
+                    {
+                        if (WorldGenerator.instance.GetBiome(x, z) != Heightmap.Biome.DeepNorth) continue;
+                        float h0 = WorldGenerator.instance.GetHeight(x, z);
+                        if (h0 < 36f || h0 > 85f) continue;
+                        bool flat = true;
+                        for (float dx = -16f; dx <= 16f && flat; dx += 8f)
+                        {
+                            for (float dz = -16f; dz <= 16f && flat; dz += 8f)
+                            {
+                                if (WorldGenerator.instance.GetBiome(x + dx, z + dz) != Heightmap.Biome.DeepNorth) { flat = false; break; }
+                                float hi = WorldGenerator.instance.GetHeight(x + dx, z + dz);
+                                if (hi < 35f || Mathf.Abs(hi - h0) > 2.5f) { flat = false; break; }
+                            }
+                        }
+                        if (flat)
+                        {
+                            dnLand = new Vector3(x, h0 + 1.0f, z);
+                            foundLand = true;
+                        }
+                    }
+                }
+                if (foundLand)
+                {
+                    lp.TeleportTo(dnLand, Quaternion.identity, false);
+                    float loadWait = 0f;
+                    while (loadWait < 15f && !ZoneSystem.instance.IsZoneLoaded(dnLand))
+                    {
+                        loadWait += 0.5f;
+                        yield return new WaitForSeconds(0.5f);
+                    }
+                    yield return new WaitForSeconds(2.0f);
+                }
+            }
+            if (EnvMan.instance != null)
+            {
+                EnvMan.instance.m_debugTimeOfDay = true;
+                EnvMan.instance.m_debugTime = 0.45f;
+                EnvMan.instance.m_debugEnv = "Clear";
+            }
+            yield return new WaitForSeconds(1.0f);
+
+            // 1. Discover all Deep North enemy spawners from SpawnSystem
+            List<SpawnSystem.SpawnData> dnEnemySpawners = new List<SpawnSystem.SpawnData>();
+            SpawnSystem.SpawnData hexenSpawner = null;
+            HashSet<string> seenSpawners = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (SpawnSystem ss in UnityEngine.Object.FindObjectsByType<SpawnSystem>(FindObjectsSortMode.None))
+            {
+                if (ss?.m_spawnLists == null) continue;
+                foreach (var sl in ss.m_spawnLists)
+                {
+                    if (sl?.m_spawners == null) continue;
+                    foreach (var sd in sl.m_spawners)
+                    {
+                        if (sd == null || sd.m_prefab == null) continue;
+                        if ((sd.m_biome & Heightmap.Biome.DeepNorth) == 0) continue;
+                        Character c = sd.m_prefab.GetComponent<Character>();
+                        if (c == null) continue;
+                        string key = $"{sd.m_prefab.name}:{sd.m_groupSizeMin}-{sd.m_groupSizeMax}";
+                        if (!seenSpawners.Add(key)) continue;
+                        string locName = c.m_name ?? string.Empty;
+                        Log.LogInfo($"[HexenTest DNSpawner] spawner={sd.m_name}, prefab={sd.m_prefab.name}, loc='{locName}', hp={c.m_health}, faction={c.m_faction}, group={sd.m_groupSizeMin}-{sd.m_groupSizeMax}, lvl={sd.m_minLevel}-{sd.m_maxLevel}, max={sd.m_maxSpawned}, enabled={sd.m_enabled}");
+                        if (!IsDvergrPrefab(sd.m_prefab) && c.m_faction != Character.Faction.Dverger)
+                        {
+                            dnEnemySpawners.Add(sd);
+                            if (hexenSpawner == null &&
+                                (sd.m_prefab.name.IndexOf("Hexen", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 (locName != null && locName.IndexOf("Hexen", StringComparison.OrdinalIgnoreCase) >= 0) ||
+                                 (c.m_name != null && c.m_name.IndexOf("Hexen", StringComparison.OrdinalIgnoreCase) >= 0)))
+                            {
+                                hexenSpawner = sd;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Fallback: scan ZNetScene prefabs if Hexen isn't in SpawnSystem
+            GameObject hexenPrefab = hexenSpawner?.m_prefab;
+            if (hexenPrefab == null && ZNetScene.instance != null)
+            {
+                foreach (GameObject p in ZNetScene.instance.m_prefabs)
+                {
+                    if (p == null) continue;
+                    Character c = p.GetComponent<Character>();
+                    if (c == null) continue;
+                    string loc = c.m_name ?? string.Empty;
+                    if (p.name.IndexOf("Hexen", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        (loc != null && loc.IndexOf("Hexen", StringComparison.OrdinalIgnoreCase) >= 0) ||
+                        (c.m_name != null && c.m_name.IndexOf("Hexen", StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        hexenPrefab = p;
+                        Log.LogInfo($"[HexenTest FallbackPrefab] prefab={p.name}, loc='{loc}', hp={c.m_health}, faction={c.m_faction}");
+                        break;
+                    }
+                }
+            }
+
+            // Matchups: Full 3-Dvergr Deep North patrol vs Deep North enemies (Hexen = JotunWitch, Kriegen = JotunWarrior, ShadowPerson, Barka)
+            GameObject jotunWitchPrefab = ZNetScene.instance.GetPrefab("JotunWitch");
+            GameObject jotunWarriorPrefab = ZNetScene.instance.GetPrefab("JotunWarrior");
+            GameObject shadowPrefab = ZNetScene.instance.GetPrefab("ShadowPerson");
+            GameObject barkaPrefab = ZNetScene.instance.GetPrefab("Barka");
+
+            var matchups = new List<(string label, List<(GameObject prefab, int count, int minLvl, int maxLvl)> roster)>
+            {
+                ("3xHexen_Trial1", new List<(GameObject, int, int, int)> { (jotunWitchPrefab, 3, 1, 1) }),
+                ("3xHexen_Trial2", new List<(GameObject, int, int, int)> { (jotunWitchPrefab, 3, 1, 1) }),
+                ("3xHexen_Trial3", new List<(GameObject, int, int, int)> { (jotunWitchPrefab, 3, 1, 1) }),
+                ("3xHexen_Trial4", new List<(GameObject, int, int, int)> { (jotunWitchPrefab, 3, 1, 1) }),
+                ("JotunPatrol_2Kriegen_1Hexen", new List<(GameObject, int, int, int)> { (jotunWarriorPrefab, 2, 1, 1), (jotunWitchPrefab, 1, 1, 1) })
+            };
+
+            Vector3 forward = lp.transform.forward;
+            forward.y = 0f;
+            if (forward.sqrMagnitude < 0.01f) forward = Vector3.forward;
+            forward.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, forward).normalized;
+            Vector3 arena = lp.transform.position + forward * 12f;
+
+            List<string> trialSummaries = new List<string>();
+            bool capturedShot = false;
+
+            for (int trial = 0; trial < matchups.Count; trial++)
+            {
+                var m = matchups[trial];
+                // Clear any leftover NPCs within 45m of arena
+                foreach (Character old in new List<Character>(Character.GetAllCharacters()))
+                {
+                    if (old == null || old.IsPlayer()) continue;
+                    if (Vector3.Distance(old.transform.position, arena) < 45f)
+                    {
+                        ZNetView znv = old.GetComponent<ZNetView>();
+                        if (znv != null && znv.IsValid()) znv.Destroy();
+                        else UnityEngine.Object.Destroy(old.gameObject);
+                    }
+                }
+                yield return new WaitForSeconds(0.5f);
+
+                // Spawn full 3-Dvergr Deep North patrol using NextDeepNorthPatrolMember
+                SpawnSystem.SpawnData fakeDn = new SpawnSystem.SpawnData { m_name = DeepNorthAmbientSpawnerName };
+                List<Character> dvergrs = new List<Character>();
+                List<string> dvDesc = new List<string>();
+                int frameKey = 800000 + trial * 10;
+                for (int i = 0; i < 3; i++)
+                {
+                    NextDeepNorthPatrolMember(fakeDn, frameKey, 777 + trial, arena, false, out string pName, out int lvl);
+                    GameObject dp = ResolvePrefabByNameOrAssetId(pName);
+                    if (dp == null) continue;
+                    Vector3 pos = arena - forward * 5.5f + right * ((i - 1f) * 2.2f);
+                    if (ZoneSystem.instance.GetGroundHeight(pos, out float h)) pos.y = h + 0.2f;
+                    InsideDeepNorthSpawn = true;
+                    VarietyReplacedInCurrentSpawn = true;
+                    PendingVarietySpawnLevel = lvl;
+                    GameObject inst = UnityEngine.Object.Instantiate(dp, pos, Quaternion.LookRotation(forward));
+                    InsideDeepNorthSpawn = false;
+                    VarietyReplacedInCurrentSpawn = false;
+                    PendingVarietySpawnLevel = 0;
+                    Character ch = inst.GetComponent<Character>();
+                    if (ch != null)
+                    {
+                        dvergrs.Add(ch);
+                        dvDesc.Add($"{(IsDvergrMage(ch) ? "Mage" : "Ranger")}:L{lvl}({ch.GetMaxHealth():F0})");
+                    }
+                }
+
+                // Spawn enemy group
+                List<Character> enemies = new List<Character>();
+                List<string> enDesc = new List<string>();
+                int totalEn = 0;
+                foreach (var entry in m.roster) totalEn += entry.count;
+                int enIdx = 0;
+                foreach (var entry in m.roster)
+                {
+                    if (entry.prefab == null) continue;
+                    for (int c = 0; c < entry.count; c++)
+                    {
+                        Vector3 pos = arena + forward * 5.5f + right * ((enIdx - (totalEn - 1f) * 0.5f) * 2.4f);
+                        enIdx++;
+                        if (ZoneSystem.instance.GetGroundHeight(pos, out float h)) pos.y = h + 0.2f;
+                        GameObject inst = UnityEngine.Object.Instantiate(entry.prefab, pos, Quaternion.LookRotation(-forward));
+                        Character ch = inst.GetComponent<Character>();
+                        if (ch != null)
+                        {
+                            int eLvl = entry.minLvl;
+                            while (eLvl < entry.maxLvl && UnityEngine.Random.Range(0f, 100f) <= 10f) eLvl++;
+                            if (eLvl > 1) ch.SetLevel(eLvl);
+                            enemies.Add(ch);
+                            enDesc.Add($"{entry.prefab.name}:L{ch.GetLevel()}({ch.GetMaxHealth():F0})");
+                        }
+                    }
+                }
+                if (enemies.Count == 0) continue;
+
+                yield return new WaitForSeconds(0.5f);
+                foreach (Character d in dvergrs) (d?.GetBaseAI() as MonsterAI)?.Alert();
+                foreach (Character e in enemies) (e?.GetBaseAI() as MonsterAI)?.Alert();
+
+                float t0 = Time.time;
+                float dur = 0f;
+                int dvAlive = dvergrs.Count;
+                int enAlive = enemies.Count;
+                for (int sec = 1; sec <= 45; sec++)
+                {
+                    yield return new WaitForSeconds(1.0f);
+                    dur = Time.time - t0;
+                    dvAlive = 0; enAlive = 0;
+                    float dvHp = 0f, dvMax = 0f, enHp = 0f, enMax = 0f;
+                    foreach (Character d in dvergrs)
+                    {
+                        if (d != null && !d.IsDead()) { dvAlive++; dvHp += d.GetHealth(); }
+                        if (d != null) dvMax += d.GetMaxHealth();
+                    }
+                    foreach (Character e in enemies)
+                    {
+                        if (e != null && !e.IsDead()) { enAlive++; enHp += e.GetHealth(); }
+                        if (e != null) enMax += e.GetMaxHealth();
+                    }
+
+                    if (!capturedShot && sec == 4)
+                    {
+                        capturedShot = true;
+                        try
+                        {
+                            Camera cam = Camera.main;
+                            if (cam != null)
+                            {
+                                Vector3 prevPos = cam.transform.position;
+                                Quaternion prevRot = cam.transform.rotation;
+                                Vector3 camPos = arena - right * 10f + Vector3.up * 4.2f;
+                                if (ZoneSystem.instance.GetGroundHeight(camPos, out float cgh) && camPos.y < cgh + 2.5f) camPos.y = cgh + 3.0f;
+                                cam.transform.position = camPos;
+                                cam.transform.LookAt(arena + Vector3.up * 1.2f);
+                                int sw = 1280, sh = 720;
+                                RenderTexture prevRt = cam.targetTexture;
+                                RenderTexture rt = new RenderTexture(sw, sh, 24, RenderTextureFormat.ARGB32);
+                                cam.targetTexture = rt;
+                                cam.Render();
+                                RenderTexture.active = rt;
+                                Texture2D tex = new Texture2D(sw, sh, TextureFormat.RGB24, false);
+                                tex.ReadPixels(new Rect(0, 0, sw, sh), 0, 0);
+                                tex.Apply();
+                                RenderTexture.active = null;
+                                cam.targetTexture = prevRt;
+                                cam.transform.position = prevPos;
+                                cam.transform.rotation = prevRot;
+                                File.WriteAllBytes("/tmp/dvergr_hexen_combat_live.png", ImageConversion.EncodeToPNG(tex));
+                                Log.LogInfo("[HexenTest] Captured combat screenshot to /tmp/dvergr_hexen_combat_live.png");
+                            }
+                        }
+                        catch (Exception cex) { Log.LogWarning($"[HexenTest] Screenshot failed: {cex.Message}"); }
+                    }
+
+                    if (sec % 10 == 0 || dvAlive == 0 || enAlive == 0)
+                    {
+                        Log.LogInfo($"[HexenTest {m.label} t={sec}s] Dvergrs={dvAlive}/{dvergrs.Count} ({(dvMax > 0 ? 100f * dvHp / dvMax : 0f):F0}% HP) vs Enemy={enAlive}/{enemies.Count} ({(enMax > 0 ? 100f * enHp / enMax : 0f):F0}% HP)");
+                    }
+                    if (dvAlive == 0 || enAlive == 0) break;
+                }
+
+                float finalDvHp = 0f, finalDvMax = 0f, finalEnHp = 0f, finalEnMax = 0f;
+                foreach (Character d in dvergrs) { if (d != null && !d.IsDead()) finalDvHp += d.GetHealth(); if (d != null) finalDvMax += d.GetMaxHealth(); }
+                foreach (Character e in enemies) { if (e != null && !e.IsDead()) finalEnHp += e.GetHealth(); if (e != null) finalEnMax += e.GetMaxHealth(); }
+                string winner = dvAlive > enAlive ? "DVERGR" : (enAlive > dvAlive ? "ENEMY" : (finalDvHp >= finalEnHp ? "DVERGR(tie)" : "ENEMY(tie)"));
+                string summary = $"{m.label}: winner={winner} ({dur:F1}s) | Dvergr[{string.Join(",", dvDesc)}]->{dvAlive}/{dvergrs.Count}({(finalDvMax > 0 ? 100f * finalDvHp / finalDvMax : 0f):F0}%) vs Enemy[{string.Join(",", enDesc)}]->{enAlive}/{enemies.Count}({(finalEnMax > 0 ? 100f * finalEnHp / finalEnMax : 0f):F0}%)";
+                trialSummaries.Add(summary);
+                Log.LogInfo($"[HexenTest Result] {summary}");
+            }
+
+            Log.LogInfo($"[HexenTest Summary] {string.Join(" || ", trialSummaries)}");
             yield return new WaitForSeconds(0.5f);
             System.Diagnostics.Process.GetCurrentProcess().Kill();
         }
@@ -2875,6 +3732,37 @@ namespace AshlandsDvergrMod
 
                     bool dnPass = dnCrossbowPct == 50 && dnMagePct == 50 && dnCrossbowOk && dnMageOk;
                     Log.LogInfo($"[RuntimeVerifyDeepNorth] split=({dnCrossbowPct}% NordCrossbow / {dnMagePct}% ProtVengeanceMage), NordCrossbow=(hp={dnCrossbowHp:F0}, pierce={dnCrossbowPierce:F0}, ok={dnCrossbowOk}), Mage=(hp={dnMageHp:F0}, shield={dnMageHasShield}, vengeance={dnMageHasVengeance}, noHeal={dnMageNoHeal}, ok={dnMageOk}), PASS={dnPass}");
+
+                    // Verify Deep North patrol group diversity for sizes 1, 2, and 3
+                    {
+                        SpawnSystem.SpawnData fakeSpawner = new SpawnSystem.SpawnData { m_name = DeepNorthAmbientSpawnerName };
+                        bool size2Diverse = true;
+                        bool size3Diverse = true;
+                        int testFrame = 900000;
+                        for (int g = 0; g < 30; g++)
+                        {
+                            testFrame++;
+                            HashSet<string> types2 = new HashSet<string>();
+                            for (int m = 0; m < 2; m++)
+                            {
+                                NextDeepNorthPatrolMember(fakeSpawner, testFrame, 1, Vector3.zero, false, out string p, out int lvl);
+                                types2.Add(p);
+                            }
+                            if (types2.Count != 2) size2Diverse = false;
+
+                            testFrame++;
+                            HashSet<string> types3 = new HashSet<string>();
+                            HashSet<string> pairs3 = new HashSet<string>();
+                            for (int m = 0; m < 3; m++)
+                            {
+                                NextDeepNorthPatrolMember(fakeSpawner, testFrame, 1, Vector3.zero, false, out string p, out int lvl);
+                                types3.Add(p);
+                                pairs3.Add($"{p}:{lvl}");
+                            }
+                            if (types3.Count != 2 || pairs3.Count != 3) size3Diverse = false;
+                        }
+                        Log.LogInfo($"[RuntimeVerifyDeepNorthPatrolDiversity] size2BothRoles={size2Diverse}, size3AllDistinctAndMixed={size3Diverse}, PASS={size2Diverse && size3Diverse}");
+                    }
 
                     // Verify Player 'FrostShield' AnimationClip override on Deep North Mage Animator
                     {
@@ -3663,6 +4551,14 @@ namespace AshlandsDvergrMod
             float healPct = AshlandsDvergrPlugin.PassiveHealPercentPerTick.Value;
             if (healPct <= 0f)
             {
+                return;
+            }
+
+            // Only regenerate out of combat so fights are decided by real damage.
+            BaseAI ai = _character.GetBaseAI();
+            if (ai != null && (ai.IsAlerted() || (ai is MonsterAI mai && mai.GetTargetCreature() != null)))
+            {
+                _healTimer = 0f;
                 return;
             }
 

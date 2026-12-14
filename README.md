@@ -6,7 +6,7 @@ A Valheim BepInEx mod that gives Ashlands and Deep North Dvergrs the stats and g
 
 Ruin spawners run twice as fast by default (`SpawnRateMultiplier = 2.0`), and small Dvergr patrols roam the biome away from lava. Half of all spawns are crossbow rangers and half are mages (Fire and Ice are on by default; Support is off).
 
-Rangers start at `1300` HP (`1.30x`) and mages at `747.5` HP (`1.15x`). Each star adds `+25%` HP instead of vanilla's `+100%`, and every Dvergr heals `1%` of max HP every `5` seconds. Visual size stays close to vanilla (`1.05x` at 1-star, `1.10x` at 2-star), with bronze armor on 1-stars and crimson armor plus boss aura effects on 2-stars.
+Rangers start at `1300` HP (`1.30x`) and mages at `747.5` HP (`1.15x`). Each star adds `+25%` HP instead of vanilla's `+100%`, and every Dvergr heals `1%` of max HP every `5` seconds out of combat. Visual size stays close to vanilla (`1.05x` at 1-star, `1.10x` at 2-star), with bronze armor on 1-stars and crimson armor plus boss aura effects on 2-stars.
 
 Player chain lightning will not hit or aggro Dvergrs unless a player attacks them directly first.
 
@@ -24,11 +24,13 @@ Player chain lightning will not hit or aggro Dvergrs unless a player attacks the
 
 ## Deep North
 
-Deep North spawns split 50/50 between Nord Crossbow rangers (`1725` base HP) and Deep North mages (`1265` base HP, no healing). Star health scaling is the same `+25%` per star.
+Deep North spawns split 50/50 between Nord Crossbow rangers (`750` base HP) and Deep North mages (`550` base HP, no healing), tuned for parity against a group of 3 Hexen. Star health scaling is the same `+25%` per star.
+
+Optional ambient patrols also roam Deep North more sparsely than Ashlands (groups of `1-3` at `45%` / `45%` / `10%`, max `3`, `220s` interval, `35%` chance by default). Each patrol mixes rangers and mages with distinct star ranks within the group.
 
 | Type | 0-star | 1-star | 2-star (Full HP -> Low HP) |
 |---|---|---|---|
-| Ranger | Nord Crossbow (`1.10x`, `290.4` pierce) | Nord Crossbow (`+25%`, `363.0` pierce) | Q2 Thunderblood Crossbow (`282` pierce + `50` lightning -> up to `+50%`) |
+| Ranger | Nord Crossbow (`0.65x`, `171.6` pierce) | Nord Crossbow (`+25%`, `214.5` pierce) | Q2 Thunderblood Crossbow (`282` pierce + `50` lightning -> up to `+50%`) |
 | Mage | Staff of Protection | Staff of Protection + Northern Vengeance | Q2 Lightning Strike only (`320` lightning -> up to `480`) |
 
 ## Config & Commands
@@ -80,9 +82,15 @@ AuraLightIntensity = 0.6
 
 [5. Deep North]
 EnableDeepNorthBuff = true
-DeepNorthHealthMultiplier = 1.15
-DeepNorthDamageMultiplier = 1.10
+DeepNorthHealthMultiplier = 0.50
+DeepNorthDamageMultiplier = 0.65
 DeepNorthMageSpawnChance = 50
+EnableAmbientDeepNorthSpawns = true
+DeepNorthAmbientMaxSpawned = 3
+DeepNorthAmbientSpawnInterval = 220
+DeepNorthAmbientSpawnChance = 35
+DeepNorthAmbientGroupMin = 1
+DeepNorthAmbientGroupMax = 3
 ```
 
 ## Install
